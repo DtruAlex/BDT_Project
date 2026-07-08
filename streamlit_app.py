@@ -8,7 +8,6 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 from collections import defaultdict
 
-# --- Configuration matching your Jupyter Notebook exactly ---
 CH_LABELS = [
     'FP1-F7', 'F7-T7', 'T7-P7', 'P7-O1',
     'FP1-F3', 'F3-C3', 'C3-P3', 'P3-O1',
@@ -29,7 +28,7 @@ st.set_page_config(
 st.title("🧠 CHB-MIT Seizure Detection Workspace")
 st.markdown("Upload your custom trained Keras model (`.keras` or `.h5`) and an EEG raw data file (`.edf`) to view deep learning inference timelines.")
 
----
+
 
 st.sidebar.header("📁 File Directory Upload")
 model_file = st.sidebar.file_uploader("1. Upload Model File (.keras / .h5)", type=["keras", "h5"])
