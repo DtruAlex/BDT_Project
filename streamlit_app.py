@@ -8,6 +8,11 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 from collections import defaultdict
 
+# --- Strict Resource & Memory Safeguards ---
+# These must be set before any heavy operations to prevent Streamlit Cloud from crashing
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3' 
+os.environ['TF_XLA_FLAGS'] = '--tf_xla_enable_xla_devices=false'
+
 CH_LABELS = [
     'FP1-F7', 'F7-T7', 'T7-P7', 'P7-O1',
     'FP1-F3', 'F3-C3', 'C3-P3', 'P3-O1',
@@ -27,8 +32,6 @@ st.set_page_config(
 
 st.title("🧠 CHB-MIT Seizure Detection Workspace")
 st.markdown("Upload your custom trained Keras model (`.keras` or `.h5`) and an EEG raw data file (`.edf`) to view deep learning inference timelines.")
-
-
 
 st.sidebar.header("📁 File Directory Upload")
 model_file = st.sidebar.file_uploader("1. Upload Model File (.keras / .h5)", type=["keras", "h5"])
@@ -105,13 +108,18 @@ def pipeline_edf_processing(edf_path):
 
 # --- Execution Engine ---
 if model_file and edf_file:
+    # 1. Open and stream contents into files directly via .read() to minimize memory footprint
     with tempfile.NamedTemporaryFile(delete=False, suffix=Path(model_file.name).suffix) as tmp_m:
-        tmp_m.write(model_file.getvalue())
+        tmp_m.write(model_file.read())
         m_path = tmp_m.name
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=".edf") as tmp_e:
-        tmp_e.write(edf_file.getvalue())
+        tmp_e.write(edf_file.read())
         e_path = tmp_e.name
+
+    # Reset pointers to prevent data lingering in cached streams
+    model_file.seek(0)
+    edf_file.seek(0)
 
     with st.spinner("Initializing Deep Learning Engine..."):
         cnn_model = load_trained_model(m_path)
@@ -119,6 +127,10 @@ if model_file and edf_file:
     if cnn_model is not None:
         with st.spinner("Decompressing & Filtering Channel Matrix Rows..."):
             X_infer, n_windows, native_sfreq = pipeline_edf_processing(e_path)
+
+        # Drop the heavy .edf temporary file immediately after parsing to save space
+        if os.path.exists(e_path):
+            os.unlink(e_path)
 
         if X_infer is not None:
             # Metadata layout cards
@@ -128,9 +140,12 @@ if model_file and edf_file:
             c2.metric("Native Sample Rate", f"{native_sfreq} Hz")
             c3.metric("Calculated Tensor Shape", str(list(X_infer.shape)))
 
-            # Inference Run
+            # Inference Run (Lower batch size to prevent OOM errors on CPU)
             with st.spinner("Processing Sliding Window Analytics via CNN..."):
-                probabilities = cnn_model.predict(X_infer, batch_size=128, verbose=0).ravel()
+                probabilities = cnn_model.predict(X_infer, batch_size=64, verbose=0).ravel()
+
+            # Instantly clear up memory matrix allocations since predictions are finished
+            del X_infer
 
             st.subheader("🕵️‍♂️ Post-Processing Adjustments")
             col_p1, col_p2 = st.columns(2)
@@ -183,6 +198,7 @@ if model_file and edf_file:
             st.subheader("📈 Probability Map Timeline Visualization")
             time_axis = np.arange(len(probabilities)) * STRIDE_SEC + WINDOW_SEC / 2
             
+            # Using clean Object-Oriented plotting styles to bypass memory leaks
             fig, ax = plt.subplots(figsize=(15, 4))
             ax.plot(time_axis, probabilities, color='steelblue', linewidth=1.5, label='Seizure Probability Trace')
             ax.axhline(y=trigger_threshold, color='crimson', linestyle='--', linewidth=1.5, label='Decision Limit')
@@ -198,9 +214,10 @@ if model_file and edf_file:
             ax.grid(True, alpha=0.3)
             ax.legend(loc='upper right')
             st.pyplot(fig)
+            plt.close(fig)  # Force garbage disposal of structural elements from memory arrays
 
-    # Clean sandbox memory registers
-    os.unlink(m_path)
-    os.unlink(e_path)
+    # Clean up model file securely
+    if os.path.exists(m_path):
+        os.unlink(m_path)
 else:
     st.info("👈 Upload your workspace `.keras` / `.h5` structure model file along with a candidate `.edf` signal stream record in the control panel menu.")
